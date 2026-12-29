@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Locker</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f8;--card:#fff;--text:#172033;--muted:#5d677d;--line:#d5dbe8;--accent:#3b5bdb}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1220;--card:#181e30;--text:#eef1fa;--muted:#a3adc5;--line:#313a54;--accent:#5573e8}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:1.5rem;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
+main{width:100%;max-width:28rem;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:2rem;box-shadow:0 18px 50px #0002}
+h1{margin:0;font-size:1.7rem}
+p,small{color:var(--muted);line-height:1.5}
+#drop{display:block;text-align:center;border:2px dashed var(--line);border-radius:12px;padding:1.6rem 1rem;margin:1.5rem 0;cursor:pointer;overflow-wrap:anywhere}
+#drop.over,#drop:hover,#drop:focus-within{border-color:var(--accent)}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+#password{display:block;width:100%;margin:.4rem 0;padding:.8rem;font:inherit;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit}
+.actions{display:flex;gap:.8rem;margin-top:1.2rem}
+button{flex:1;padding:.85rem;font:600 1rem system-ui,sans-serif;border:1px solid var(--accent);border-radius:10px;cursor:pointer}
+#lock{background:var(--accent);color:#fff}
+#unlock{background:transparent;color:var(--text)}
+button:disabled{opacity:.5;cursor:wait}
+</style>
+</head>
+<body>
+<main>
+<h1>🔒 File Locker</h1>
+<p>Password-protect any file with AES-256. It stays on your device and is never uploaded.</p>
+<label id="drop"><input type="file" id="file"><span id="name">Drop a file here or click to browse (max 100 MB)</span></label>
+<label for="password">Password (8+ characters to encrypt)</label>
+<input type="password" id="password" autocomplete="off">
+<label><input type="checkbox" id="show"> Show password</label>
+<div class="actions"><button id="lock">Encrypt</button><button id="unlock">Decrypt</button></div>
+<p id="status" role="status"></p>
+<small>A forgotten password cannot be recovered. Keep your original until you have tested decryption.</small>
+</main>
+<script>
+// File layout: 16-byte salt, 12-byte IV, then AES-GCM ciphertext
+async function getKey(password, salt) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256"},
+    base, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
+}
+async function encryptData(data, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const body = await crypto.subtle.encrypt({name: "AES-GCM", iv}, await getKey(password, salt), data);
+  return new Blob([salt, iv, body]);
+}
+async function decryptData(data, password) {
+  const bytes = new Uint8Array(data);
+  const key = await getKey(password, bytes.slice(0, 16));
+  return new Blob([await crypto.subtle.decrypt({name: "AES-GCM", iv: bytes.slice(16, 28)}, key, bytes.slice(28))]);
+}
+if (typeof document !== "undefined") {
+  const $ = id => document.getElementById(id);
+  const run = async encrypting => {
+    const file = $("file").files[0], password = $("password").value;
+    const say = text => $("status").textContent = text;
+    if (!file || !password) return say("Choose a file and enter a password.");
+    if (encrypting && password.length < 8) return say("Use at least 8 characters.");
+    if (file.size > 100 * 1024 * 1024 + 44) return say("File is too large.");
+    $("lock").disabled = $("unlock").disabled = true;
+    say("Working…");
+    try {
+      const result = await (encrypting ? encryptData : decryptData)(await file.arrayBuffer(), password);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(result);
+      link.download = encrypting ? file.name + ".locked" : file.name.replace(/\.locked$/, "") || "restored";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+      say("Done. Check your downloads.");
+    } catch (e) {
+      say(encrypting ? "Could not encrypt this file." : "Wrong password, or the file is damaged or not a .locked file.");
+    }
+    $("lock").disabled = $("unlock").disabled = false;
+  };
+  const showName = () => {
+    const f = $("file").files[0];
+    $("name").textContent = f ? `${f.name} (${(f.size / 1024).toFixed(1)} KB)` : "Drop a file here or click to browse (max 100 MB)";
+    $("status").textContent = "";
+  };
+  $("file").onchange = showName;
+  $("show").onchange = () => $("password").type = $("show").checked ? "text" : "password";
+  document.ondragover = e => { e.preventDefault(); $("drop").classList.add("over"); };
+  document.ondragleave = () => $("drop").classList.remove("over");
+  document.ondrop = e => {
+    e.preventDefault();
+    $("drop").classList.remove("over");
+    if (e.dataTransfer.files.length) { $("file").files = e.dataTransfer.files; showName(); }
+  };
+  $("lock").onclick = () => run(true);
+  $("unlock").onclick = () => run(false);
+}
+</script>
+</body>
+</html>
