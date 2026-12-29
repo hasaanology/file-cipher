@@ -1,3 +1,5 @@
+🔒 **Try File Locker online:** [https://hasaanology.github.io/file-cipher/]. Encrypt or decrypt files right in your browser, with no installation and no uploads.
+
 # File Cipher
 
 A small C++ command-line tool that scrambles and restores files with a password.
